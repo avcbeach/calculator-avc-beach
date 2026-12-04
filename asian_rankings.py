@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Dict, List
 
+from classification import classify_tournament
+from country_codes import excel_code
+from excel_export import _bucket_label
 from scoring_engine import score_player
 
 
@@ -59,7 +62,76 @@ def all_pairs(cands: Dict[str, Cand], careers: dict, cutoff: date, lookback: int
     return pairs
 
 
-def rank_teams(cands: Dict[str, Cand], careers: dict, pairs: Dict[tuple, dict], cutoff: date,
+class Rows(dict):
+    """{'Men': [...], 'Women': [...]} plus two extras for the public web page, kept as
+    attributes so code that loops over the dict is unaffected:
+      .alt = {other_mode: {'Men': [...], 'Women': [...]}}   the ranking in the OTHER method
+      .sim = data for the "try your own pair" simulator"""
+    alt = None
+    sim = None
+
+
+def rank_teams(cands, careers, pairs, cutoff, template, avc_countries, min_points: int = 1,
+               mode: str = "player", fed_of=None, avc_feds=None, extras: bool = True) -> "Rows":
+    out = Rows(_rank_core(cands, careers, pairs, cutoff, template, avc_countries, min_points,
+                          mode, fed_of, avc_feds))
+    if extras:
+        other = "player" if mode == "pair" else "pair"
+        out.alt = {other: _rank_core(cands, careers, pairs, cutoff, template, avc_countries,
+                                     min_points, other, fed_of, avc_feds)}
+        out.sim = build_sim(cands, careers, pairs, cutoff, template, avc_countries, fed_of, avc_feds)
+    return out
+
+
+def build_sim(cands, careers, pairs, cutoff, template, avc_countries, fed_of=None, avc_feds=None) -> dict:
+    """Everything the web page needs to score ANY two players itself: the scoring rules, and
+    for each player every in-window result that is not excluded (already sorted into the FIVB
+    or AVC side, with its bucket) - the page then applies the same best-N / cap rules."""
+    fed_of = fed_of or {}
+    start = cutoff - timedelta(days=template.get("lookback_days", 365))
+    nos = list(dict.fromkeys(list(cands) + [n for k in pairs for n in k]))
+    ev_idx: Dict[str, int] = {}
+    ev: list = []
+    nm: Dict[str, str] = {}
+    pl: list = []
+    gender_of: Dict[str, str] = {n: c.gender for n, c in cands.items()}
+    for (a, b) in pairs:                      # partners that are not candidates: borrow the gender
+        if a in gender_of and b not in gender_of:
+            gender_of[b] = gender_of[a]
+        elif b in gender_of and a not in gender_of:
+            gender_of[a] = gender_of[b]
+    for no in nos:
+        res = []
+        for r in careers.get(no, []):
+            if r.points is None or not (start <= r.end_date <= cutoff):
+                continue
+            cls = classify_tournament(r.tournament_type, r.organizer_code, r.country_code, avc_countries)
+            if cls.side not in ("FIVB", "AVC"):
+                continue
+            if r.tournament_code not in ev_idx:
+                ev_idx[r.tournament_code] = len(ev)
+                ev.append([r.tournament_name, r.end_date.strftime("%d-%b-%Y"),
+                           _bucket_label(cls.bucket, r.tournament_name), cls.side[0], cls.bucket])
+            res.append([ev_idx[r.tournament_code], r.points, r.rank, r.teammate_no or ""])
+            if r.teammate_no and r.teammate:
+                nm.setdefault(r.teammate_no, r.teammate)
+        c = cands.get(no)
+        nf = fed_of.get(no) or (c.nf if c else "")
+        pl.append({"no": no, "n": c.name if c else "", "nf": excel_code(nf), "g": gender_of.get(no, ""),
+                   "in": 1 if (avc_feds is None or nf in avc_feds) else 0, "r": res})
+    for p in pl:
+        if not p["n"]:
+            p["n"] = nm.get(p["no"], p["no"])
+    pl = [p for p in pl if p["r"] or p["in"]]
+    t = template
+    side = lambda k: {"max": t[k]["max_events"], "caps": t[k].get("caps", {}),
+                      "shared": t[k].get("shared_cap_groups", [])}
+    return {"tmpl": {"F": side("fivb_side"), "A": side("avc_side"),
+                     "glob": t.get("global_cap_groups", [])},
+            "ev": ev, "pl": pl, "nm": nm}
+
+
+def _rank_core(cands: Dict[str, Cand], careers: dict, pairs: Dict[tuple, dict], cutoff: date,
                template: dict, avc_countries: set, min_points: int = 1,
                mode: str = "player", fed_of: Dict[str, str] = None,
                avc_feds: set = None) -> Dict[str, List[dict]]:

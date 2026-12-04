@@ -24,12 +24,12 @@ def _results(lst) -> List[dict]:
              "r": r.rank, "p": r.points} for r in lst]
 
 
-def _player(name, nf, sc) -> dict:
-    return {"n": name, "nf": excel_code(nf), "fivb": sc.fivb_total, "avc": sc.avc_total,
+def _player(name, nf, sc, no=None) -> dict:
+    return {"no": no or "", "n": name, "nf": excel_code(nf), "fivb": sc.fivb_total, "avc": sc.avc_total,
             "fr": _results(sc.fivb_selected), "ar": _results(sc.avc_selected)}
 
 
-def explain_dict(template: Optional[dict], mode: str, min_points: int = 0) -> dict:
+def explain_dict(template: Optional[dict], mode: str, min_points: int = 0, both: bool = False) -> dict:
     """The numbers behind the 'How the ranking works' page (taken from the scoring template used)."""
     t = template or {}
     return {
@@ -38,7 +38,7 @@ def explain_dict(template: Optional[dict], mode: str, min_points: int = 0) -> di
         "na": t.get("avc_side", {}).get("max_events", 4),
         "champ": t.get("avc_side", {}).get("caps", {}).get("championship"),
         "glob": (t.get("global_cap_groups") or [{}])[0].get("limit"),
-        "mode": mode, "min": min_points,
+        "mode": mode, "min": min_points, "both": both,
     }
 
 
@@ -46,13 +46,19 @@ def ranking_to_dict(rid: str, name: str, rows_by_gender: Dict[str, List[dict]], 
                     description: str = "", mode: str = "player",
                     template: Optional[dict] = None, min_points: int = 0) -> dict:
     """One ranking of the site. kind='team' = pairs ranked by combined points."""
-    teams = {}
-    for g in ("Men", "Women"):
-        teams[g] = [{
-            "rank": r["rank"], "nf": excel_code(r["nf"]), "total": r["total"],
-            "events": r.get("events"), "last": r["last"].strftime("%d-%b-%Y") if r.get("last") else "",
-            "p": [_player(r["p1"], r["p1_nf"], r["s1"]), _player(r["p2"], r["p2_nf"], r["s2"])],
-        } for r in rows_by_gender.get(g, [])]
+    def teams_of(rows):
+        out = {}
+        for g in ("Men", "Women"):
+            out[g] = [{
+                "rank": r["rank"], "nf": excel_code(r["nf"]), "total": r["total"],
+                "events": r.get("events"), "last": r["last"].strftime("%d-%b-%Y") if r.get("last") else "",
+                "p": [_player(r["p1"], r["p1_nf"], r["s1"], r.get("p1_no")),
+                      _player(r["p2"], r["p2_nf"], r["s2"], r.get("p2_no"))],
+            } for r in rows.get(g, [])]
+        return out
+    teams = teams_of(rows_by_gender)
+    alt = getattr(rows_by_gender, "alt", None)      # the same ranking in the other method
+    sim = getattr(rows_by_gender, "sim", None)      # data for "try your own pair"
     players = {}
     for g in ("Men", "Women"):
         seen = {}
@@ -69,7 +75,8 @@ def ranking_to_dict(rid: str, name: str, rows_by_gender: Dict[str, List[dict]], 
         players[g] = [x for x in lst if x["fivb"] + x["avc"] > 0]
     return {"id": rid, "name": name, "description": description, "kind": "team", "players": players,
             "date": ranking_date.strftime("%d %B %Y"), "iso": ranking_date.isoformat(),
-            "categories": ["Men", "Women"], "mode": mode, "explain": explain_dict(template, mode, min_points), "teams": teams}
+            "categories": ["Men", "Women"], "mode": mode, "explain": explain_dict(template, mode, min_points, both=bool(alt)),
+            "teams_alt": ({m: teams_of(r) for m, r in alt.items()} if alt else None), "sim": sim, "teams": teams}
 
 
 def new_site(title: str = "AVC Beach Volleyball Rankings", logo_data_url: Optional[str] = None,
@@ -231,16 +238,19 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
       +(caps?'<p>Limits:</p><ul>'+caps+'</ul>':''));
     h+=sec(4,'Player points','<p>A player\'s points = points of the counted <b>FIVB-side</b> results + points of the counted <b>AVC-side</b> results, as earned in the FIVB VIS system. '
       +'The <b>Players</b> tabs show exactly this: one row per player, with his or her own points over the whole record, whoever the partner was.</p>');
-    var ex = pair
-      ? '<p>The team ranking counts <b>only the results the two players earned together</b>. The same best-results rules and limits are applied to those results, and the team total is the points of both players added up. '
+    var exPair = '<p><b>By pair</b> - the team ranking counts <b>only the results the two players earned together</b>, like the FIVB team ranking. The same best-results rules and limits are applied to those results, and the team total is the points of both players added up. '
         +'A player who played with two partners appears in two teams, each with its own points.</p>'
         +'<p class="muted">Example (illustrative numbers): A and B earned 300 each at one event and 200 each at another. A also played an event with C and earned 400 each.</p>'
         +'<table><tr><th>Team</th><th class="n">Calculation</th><th class="n">Total</th></tr>'
         +'<tr><td>A / B</td><td class="n">(300 + 200) + (300 + 200)</td><td class="n"><b>1000</b></td></tr>'
-        +'<tr><td>A / C</td><td class="n">400 + 400</td><td class="n"><b>800</b></td></tr></table>'
-        +'<p class="muted">On the Players tab, A has 300 + 200 + 400 = 900 points, B has 500 and C has 400.</p>'
-      : '<p>Team total = <b>player 1 points + player 2 points</b>, where each player\'s points are his or her whole record, including results with other partners.</p>'
-        +'<p class="muted">Example (illustrative numbers): A has 900 points, B has 500 and C has 400. Team A / B = 900 + 500 = <b>1400</b>; team A / C = 900 + 400 = <b>1300</b>.</p>';
+        +'<tr><td>A / C</td><td class="n">400 + 400</td><td class="n"><b>800</b></td></tr></table>';
+    var exPlayer = '<p><b>By players</b> - team total = <b>player 1 points + player 2 points</b>, where each player\'s points are his or her whole record, including results with other partners.</p>'
+        +'<p class="muted">Example (illustrative numbers, same results as above): A has 300 + 200 + 400 = 900 points, B has 500 and C has 400. Team A / B = 900 + 500 = <b>1400</b>; team A / C = 900 + 400 = <b>1300</b>.</p>';
+    var ex = E.both
+      ? '<p>The ranking page lets you <b>switch between two methods</b>; the ranking is built with the same rules either way:</p>'+exPair+exPlayer
+        +'<p class="muted">On the Players tabs, A has 900 points, B has 500 and C has 400 (each player\'s whole record).</p>'
+      : (pair ? exPair : exPlayer);
+    if(E.both) ex+='<p><b>Try a pair:</b> pick any two players to see how many points that pair would have under the method you selected, even if they have never played together (under "By pair" that is 0 until they play together).</p>';
     h+=sec(5,'Team points',ex);
     h+=sec(6,'Ties and updates','<ul><li>Teams with the same total share the same rank.</li>'
       +(E.min>1?'<li>Teams with fewer than '+E.min+' points are not listed.</li>':'')
@@ -334,6 +344,32 @@ tr.detail td{background:var(--soft);padding:16px}
 .howbtn{display:inline-block;margin-top:14px;background:#fff;color:var(--accent);font-weight:700;text-decoration:none;border-radius:999px;padding:9px 18px;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
 .howbtn:hover{filter:brightness(.95)}
 .howbtn[hidden]{display:none}
+.pairbox{padding:6px 16px 22px}
+.pairbox h3{margin:6px 0 4px;font-size:18px}
+.pairbox .hint{color:var(--mute);font-size:14px;margin:0 0 14px}
+.pgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pgrid label{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin-bottom:4px}
+.pgrid input{width:100%}
+.psw{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:12px}
+.psw button{border:0;background:none;color:var(--ink);padding:7px 16px;font:inherit;font-weight:700;cursor:pointer}
+.psw button[aria-pressed=true]{background:var(--accent);color:#fff}
+.pres{margin-top:16px;border:1px solid var(--line);border-radius:14px;background:var(--soft);padding:16px}
+.pcards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.pcard .nm{font-weight:700;display:flex;align-items:center;gap:8px}
+.pcard .pt{font-size:22px;font-weight:800;margin-top:4px}
+.pcard .sp{color:var(--mute);font-size:13px}
+.ptot{text-align:center;margin:14px 0 4px}
+.ptot big{display:block;font-size:40px;font-weight:800;color:var(--accent2);line-height:1.1}
+.ptot span{color:var(--mute);font-size:14px}
+.pnote{margin-top:10px;font-size:14px}
+.pres details{margin-top:10px}.pres summary{cursor:pointer;font-weight:600}
+.mbar{padding:0 14px 12px}
+.mbar .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin-bottom:5px}
+.mbar .psw{margin-bottom:6px}
+.mbar .mdesc{color:var(--mute);font-size:13px}
+.mbar[hidden]{display:none}
+@media (max-width:720px){.pgrid,.pcards{grid-template-columns:1fr}}
 footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
 @media (max-width:720px){
   .hide-s{display:none}
@@ -362,7 +398,9 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
       <span class="count" id="count"></span>
     </div>
     <div class="zones" id="zones" aria-label="Filter by zone"></div>
-    <table>
+    <div class="mbar" id="mbar" hidden></div>
+    <div class="pairbox" id="pairbox" hidden></div>
+    <table id="tbl">
       <thead><tr id="thead"></tr></thead>
       <tbody id="body"></tbody>
     </table>
@@ -374,7 +412,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
 <script>
 (function(){
   var D = JSON.parse(document.getElementById('data').textContent), M = D.meta || {flag:{},zone:{},zones:[]};
-  var R = null, cat = '', open = null, zoneSel = null;
+  var R = null, cat = '', open = null, zoneSel = null, view = 'player';
   var $ = function(id){return document.getElementById(id)};
   var ZC = {}; M.zones.forEach(function(z){ ZC[z.name]=z.color; });
   $('title').textContent = D.title; $('foot').textContent = D.footer;
@@ -384,6 +422,141 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
   function flag(nf){ if(!M.flag[nf]) return null; var i=el('img','flag'); i.src=M.flag[nf]; i.alt=''; i.loading='lazy'; return i; }
   function nfBadge(nf){ var s=el('span','nfc'), f=flag(nf); if(f) s.appendChild(f); s.appendChild(document.createTextNode(nf)); return s; }
   var PLAYERS = null;
+  var MDESC = {pair:'By pair - only points the two earned together (like the FIVB team ranking)',
+               player:"By players - each player's whole record, added together"};
+  function teamsOf(g){ return (view!==R.mode && R.teams_alt && R.teams_alt[view]) ? R.teams_alt[view][g] : R.teams[g]; }
+  function methodBar(){
+    var mb=$('mbar'); mb.innerHTML='';
+    var show=!!R.teams_alt && !isPl(cat); mb.hidden=!show; if(!show) return;
+    mb.appendChild(el('div','lbl','Ranking method'));
+    var sw=el('div','psw');
+    [['pair','By pair'],['player','By players']].forEach(function(m){
+      var b=el('button','',m[1]); b.setAttribute('aria-pressed', view===m[0]);
+      b.onclick=function(){ if(view===m[0]) return; view=m[0]; open=null; zoneSel=null; setCat(cat); };
+      sw.appendChild(b);
+    });
+    mb.appendChild(sw); mb.appendChild(el('div','mdesc',MDESC[view]));
+  }
+  /* ---- the scoring rules, run in the page (same best-N / cap rules as the app) ---- */
+  function selBest(list,cfg){
+    var s=list.slice().sort(function(a,b){return b.p-a.p;}), grp={}, used={}, out=[];
+    cfg.shared.forEach(function(g){ var k=g.slice().sort().join('|'); g.forEach(function(b){ grp[b]=k; }); });
+    for(var i=0;i<s.length;i++){
+      var o=s[i]; if(out.length>=cfg.max) break;
+      var k=grp[o.b]||o.b, lim=cfg.caps[o.b]; if(lim==null && cfg.caps[k]!=null) lim=cfg.caps[k];
+      if(lim!=null && (used[k]||0)>=lim) continue;
+      out.push(o); used[k]=(used[k]||0)+1;
+    }
+    return out;
+  }
+  function scoreRes(list){
+    var S=R.sim, T=S.tmpl, F=[], A=[];
+    list.forEach(function(x){ var e=S.ev[x[0]], o={ei:x[0],p:x[1],r:x[2],m:x[3],b:e[4]}; (e[3]==='F'?F:A).push(o); });
+    T.glob.forEach(function(g){
+      var bs={}; g.buckets.forEach(function(b){ bs[b]=1; });
+      var tg=F.filter(function(o){return bs[o.b];}).concat(A.filter(function(o){return bs[o.b];}));
+      if(tg.length<=g.limit) return;
+      tg.sort(function(a,b){return b.p-a.p;});
+      var keep=tg.slice(0,g.limit);
+      F=F.filter(function(o){return !bs[o.b]||keep.indexOf(o)>=0;}); A=A.filter(function(o){return !bs[o.b]||keep.indexOf(o)>=0;});
+    });
+    var f=selBest(F,T.F), a=selBest(A,T.A), sum=function(l){return l.reduce(function(t,o){return t+o.p;},0);};
+    return {F:f,A:a,ft:sum(f),at:sum(a),t:sum(f)+sum(a)};
+  }
+  function simScore(A,B,mode){
+    if(mode==='pair') return [scoreRes(A.r.filter(function(x){return x[3]===B.no;})), scoreRes(B.r.filter(function(x){return x[3]===A.no;}))];
+    return [scoreRes(A.r), scoreRes(B.r)];
+  }
+  function rowOf(o){ var e=R.sim.ev[o.ei]; return {d:e[1],t:e[0],k:e[2],m:R.sim.nm[o.m]||'',r:o.r,p:o.p}; }
+  window.__check=function(){   /* self-test: the page's own scoring must match every listed team */
+    var bad=[], byNo={}; R.sim.pl.forEach(function(p){ byNo[p.no]=p; });
+    ['pair','player'].forEach(function(m){
+      var T=(m===R.mode)?R.teams:(R.teams_alt&&R.teams_alt[m]); if(!T) return;
+      Object.keys(T).forEach(function(g){ T[g].forEach(function(t){
+        var A=byNo[t.p[0].no], B=byNo[t.p[1].no]; if(!A||!B){ bad.push([m,g,'missing',t.p[0].n]); return; }
+        var r=simScore(A,B,m), tot=r[0].t+r[1].t;
+        if(tot!==t.total) bad.push([m,g,t.p[0].n,t.p[1].n,t.total,tot]);
+      }); });
+    });
+    return bad;
+  };
+  var PAIR='Try a pair', pg={g:null,a:'',b:''};
+  function isPair(c){ return c===PAIR; }
+  function findPl(list,txt){
+    txt=(txt||'').trim().toLowerCase(); if(!txt) return null;
+    var hit=list.filter(function(p){ return (p.n+' ('+p.nf+')').toLowerCase()===txt; });
+    if(hit.length) return hit[0];
+    hit=list.filter(function(p){ return p.n.toLowerCase()===txt; });
+    return hit.length===1?hit[0]:null;
+  }
+  function plCard(p){
+    var c=el('div','pcard'), n=el('div','nm'), f=flag(p.nf); if(f) n.appendChild(f);
+    n.appendChild(document.createTextNode(p.n+' ('+p.nf+')')); c.appendChild(n);
+    c.appendChild(el('div','pt',p.best+' pts'));
+    c.appendChild(el('div','sp','FIVB '+p.fivb+' + AVC '+p.avc)); return c;
+  }
+  function renderPair(){
+    var box=$('pairbox'), G=R.categories; if(!pg.g||G.indexOf(pg.g)<0){ pg.g=G[0]; pg.a=''; pg.b=''; }
+    var S=R.sim, list=S ? S.pl.filter(function(p){return p.in && p.g===pg.g && p.r.length;}).sort(function(a,b){return a.n.localeCompare(b.n);})
+                        : buildPlayers(pg.g+' players');
+    box.innerHTML='';
+    box.appendChild(el('h3','','Try your own pair'));
+    box.appendChild(el('p','hint','Pick any two players to see the points of that pair as of '+R.date+', even if they have never played together.'));
+    var sw=el('div','psw'); G.forEach(function(g){ var b=el('button','',g); b.setAttribute('aria-pressed',g===pg.g); b.onclick=function(){ pg.g=g; pg.a=''; pg.b=''; renderPair(); }; sw.appendChild(b); });
+    box.appendChild(sw);
+    var dl=document.createElement('datalist'); dl.id='pllist';
+    list.forEach(function(p){ var o=document.createElement('option'); o.value=p.n+' ('+p.nf+')'; dl.appendChild(o); });
+    box.appendChild(dl);
+    var grid=el('div','pgrid'), res=el('div','pres'); res.hidden=true;
+    function field(lbl,key){
+      var w=el('div'), l=el('label','',lbl), i=document.createElement('input');
+      i.setAttribute('list','pllist'); i.placeholder='Type a name'; i.value=pg[key]; i.autocomplete='off';
+      i.addEventListener('input',function(){ pg[key]=i.value; show(); });
+      w.appendChild(l); w.appendChild(i); return w;
+    }
+    grid.appendChild(field('Player A','a')); grid.appendChild(field('Player B','b'));
+    box.appendChild(grid); box.appendChild(res);
+    function card(p,sc){
+      var c=el('div','pcard'), n=el('div','nm'), f=flag(p.nf); if(f) n.appendChild(f);
+      n.appendChild(document.createTextNode(p.n+' ('+p.nf+')')); c.appendChild(n);
+      c.appendChild(el('div','pt',sc.t+' pts')); c.appendChild(el('div','sp','FIVB '+sc.ft+' + AVC '+sc.at)); return c;
+    }
+    function show(){
+      var A=findPl(list,pg.a), B=findPl(list,pg.b); res.innerHTML='';
+      if(!A||!B){ res.hidden=!(pg.a||pg.b); if(res.hidden) return;
+        res.appendChild(el('div','none', (pg.a&&!A?'Player A not found. ':'')+(pg.b&&!B?'Player B not found. ':'')+'Choose a name from the list (players without points in the period are not listed).')); return; }
+      res.hidden=false;
+      if(A===B){ res.appendChild(el('div','none','Choose two different players.')); return; }
+      var sa, sb, tot, note=[];
+      if(S){
+        var r=simScore(A,B,view); sa=r[0]; sb=r[1]; tot=sa.t+sb.t;
+      } else {
+        sa={t:A.best,ft:A.fivb,at:A.avc,F:null,A:null,old:A}; sb={t:B.best,ft:B.fivb,at:B.avc,F:null,A:null,old:B}; tot=A.best+B.best;
+      }
+      var cards=el('div','pcards'); cards.appendChild(card(A,sa)); cards.appendChild(card(B,sb)); res.appendChild(cards);
+      var t=el('div','ptot'); t.appendChild(el('big','',String(tot)));
+      t.appendChild(el('span','','points as a pair  (FIVB '+(sa.ft+sb.ft)+' + AVC '+(sa.at+sb.at)+')')); res.appendChild(t);
+      var teams=teamsOf(pg.g)||[];
+      var ex=teams.filter(function(x){ var a=x.p[0].n,b=x.p[1].n; return (a===A.n&&b===B.n)||(a===B.n&&b===A.n); })[0];
+      if(ex) note.push('Official ranking: #'+ex.rank+' with '+ex.total+' pts.');
+      else note.push('This pair is not listed in the ranking.');
+      var above=teams.filter(function(x){return x.total>tot;}).length;
+      if(tot>0) note.push('With '+tot+' pts it would sit at about #'+(above+1)+' of '+teams.length+' teams ('+(view==='pair'?'by pair':'by players')+').');
+      if(S && view==='pair'){
+        note.push(tot>0 ? 'Method: only the results these two players earned together count.'
+                       : 'These two have no result together in the period, so as a pair they have 0 points. Switch the method to "By players" to add up each player\'s whole record.');
+      } else note.push("Method: each player's points over the whole period, added up - the same way Entry / Seeding points are worked out for a new pairing.");
+      note.forEach(function(x){ res.appendChild(el('div','pnote',x)); });
+      [[A,sa],[B,sb]].forEach(function(x){
+        var p=x[0], sc=x[1];
+        var d=document.createElement('details'), sm=document.createElement('summary'); sm.textContent=p.n+' - counted results'; d.appendChild(sm);
+        var fr=sc.old?sc.old.fr:sc.F.map(rowOf), ar=sc.old?sc.old.ar:sc.A.map(rowOf);
+        d.appendChild(el('h4','','FIVB side - '+sc.ft+' pts')); d.appendChild(resultsTable(fr));
+        d.appendChild(el('h4','','AVC side - '+sc.at+' pts')); d.appendChild(resultsTable(ar)); res.appendChild(d);
+      });
+    }
+    show();
+  }
   function isPl(c){ return c.indexOf(' players')>0; }
   function buildPlayers(c){
     var g=c.split(' ')[0], list;
@@ -433,9 +606,10 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     $('count').textContent=list.length+' of '+P.length+' players';
   }
   function fillFilters(){
+    if(isPair(cat)) return;
     var s=$('nf'), keep=s.value, set={}, zs={};
     if(isPl(cat)){ plist().forEach(function(e){ set[e.nf]=1; zs[M.zone[e.nf]]=(zs[M.zone[e.nf]]||0)+1; }); }
-    else R.teams[cat].forEach(function(t){ set[t.nf]=1; zs[M.zone[t.nf]]=(zs[M.zone[t.nf]]||0)+1; t.p.forEach(function(p){ set[p.nf]=1; }); });
+    else teamsOf(cat).forEach(function(t){ set[t.nf]=1; zs[M.zone[t.nf]]=(zs[M.zone[t.nf]]||0)+1; t.p.forEach(function(p){ set[p.nf]=1; }); });
     s.innerHTML=''; s.appendChild(new Option('All federations',''));
     Object.keys(set).sort().forEach(function(n){ s.appendChild(new Option(n,n)); });
     s.value = set[keep] ? keep : '';
@@ -480,7 +654,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     tr.appendChild(td); return tr;
   }
   function detail(team){
-    if(R.mode==='pair') return pairDetail(team);
+    if(view==='pair') return pairDetail(team);
     var tr=el('tr','detail'), td=el('td'); td.colSpan=6;
     team.p.forEach(function(p){
       var box=el('div','pl'), h=el('h3'); var f=flag(p.nf); if(f) h.appendChild(f);
@@ -493,10 +667,11 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     tr.appendChild(td); return tr;
   }
   function render(){
+    if(isPair(cat)) return;
     if(isPl(cat)) return renderPlayers();
     setHead([['#'],['NF'],['Team'],['FIVB','num hide-s'],['AVC','num hide-s'],['Total','num']]);
     var q=$('q').value.trim().toLowerCase(), nf=$('nf').value, body=$('body');
-    var all=R.teams[cat], max=all.length?all[0].total:1; body.innerHTML='';
+    var all=teamsOf(cat), max=all.length?all[0].total:1; body.innerHTML='';
     var list=all.filter(function(t){
       if(zoneSel && M.zone[t.nf]!==zoneSel) return false;
       if(nf && t.nf!==nf && t.p[0].nf!==nf && t.p[1].nf!==nf) return false;
@@ -511,8 +686,8 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
       tr.appendChild(rk);
       var c=el('td'); c.appendChild(nfBadge(t.nf)); tr.appendChild(c);
       var n=el('td','names'); n.appendChild(el('div','p1',t.p[0].n)); n.appendChild(el('div','',t.p[1].n)); tr.appendChild(n);
-      var f=el('td','num hide-s'); if(R.mode==='pair'){ f.appendChild(el('div','',String(t.p[0].fivb+t.p[1].fivb))); } else { f.appendChild(el('div','',String(t.p[0].fivb))); f.appendChild(el('div','',String(t.p[1].fivb))); } tr.appendChild(f);
-      var a=el('td','num hide-s'); if(R.mode==='pair'){ a.appendChild(el('div','',String(t.p[0].avc+t.p[1].avc))); } else { a.appendChild(el('div','',String(t.p[0].avc))); a.appendChild(el('div','',String(t.p[1].avc))); } tr.appendChild(a);
+      var f=el('td','num hide-s'); if(view==='pair'){ f.appendChild(el('div','',String(t.p[0].fivb+t.p[1].fivb))); } else { f.appendChild(el('div','',String(t.p[0].fivb))); f.appendChild(el('div','',String(t.p[1].fivb))); } tr.appendChild(f);
+      var a=el('td','num hide-s'); if(view==='pair'){ a.appendChild(el('div','',String(t.p[0].avc+t.p[1].avc))); } else { a.appendChild(el('div','',String(t.p[0].avc))); a.appendChild(el('div','',String(t.p[1].avc))); } tr.appendChild(a);
       var tot=el('td','num'); tot.appendChild(el('div','tot',String(t.total)));
       tr.appendChild(tot);
       var toggle=function(){ open=(open===key)?null:key; render(); };
@@ -527,10 +702,15 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
   function setCat(c){
     cat=c; open=null; zoneSel=null;
     var tabs=$('tabs'); tabs.innerHTML='';
-    R.categories.concat(R.categories.map(function(g){return g+' players';})).forEach(function(x){
+    R.categories.concat(R.categories.map(function(g){return g+' players';})).concat([PAIR]).forEach(function(x){
       var b=el('button','',x); b.setAttribute('role','tab'); b.setAttribute('aria-selected', x===c);
       b.onclick=function(){ setCat(x); }; tabs.appendChild(b);
     });
+    var pr=isPair(c);
+    ['q','nf','count','zones','tbl','empty'].forEach(function(i){ var e=$(i); if(e) e.style.display=pr?'none':''; });
+    $('pairbox').hidden=!pr;
+    methodBar();
+    if(pr){ renderPair(); return; }
     fillFilters(); render();
   }
   function pick(id){
@@ -539,7 +719,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     var pills=$('pills'); pills.innerHTML=''; pills.hidden=D.rankings.length<2;
     D.rankings.forEach(function(r){ var a=el('a','',r.name); a.href='#'+r.id; a.setAttribute('aria-current', r.id===R.id); pills.appendChild(a); });
     var hb=$('how'); hb.hidden=!R.explain; hb.href='how-it-works.html#'+R.id;
-    PLAYERS=null; $('q').value=''; setCat(R.categories[0]);
+    view=R.mode||'player'; PLAYERS=null; $('q').value=''; setCat(R.categories[0]);
   }
   window.addEventListener('hashchange', function(){ pick(location.hash.slice(1)); });
   $('q').addEventListener('input', render); $('nf').addEventListener('change', render);
