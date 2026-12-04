@@ -70,7 +70,7 @@ def ranking_to_dict(rid: str, name: str, rows_by_gender: Dict[str, List[dict]], 
                     continue
                 k = no or (nm, nf)
                 if k not in seen:
-                    seen[k] = _player(nm, nf, w)
+                    seen[k] = _player(nm, nf, w, no)
         lst = sorted(seen.values(), key=lambda x: (-(x["fivb"] + x["avc"]), x["n"]))
         players[g] = [x for x in lst if x["fivb"] + x["avc"] > 0]
     return {"id": rid, "name": name, "description": description, "kind": "team", "players": players,
@@ -79,7 +79,7 @@ def ranking_to_dict(rid: str, name: str, rows_by_gender: Dict[str, List[dict]], 
             "teams_alt": ({m: teams_of(r) for m, r in alt.items()} if alt else None), "sim": sim, "teams": teams}
 
 
-def new_site(title: str = "AVC Beach Volleyball Rankings", logo_data_url: Optional[str] = None,
+def new_site(title: str = "AVC Beach Points Calculator", logo_data_url: Optional[str] = None,
              footer: str = "Points follow the AVC Entry / Seeding points rules.") -> dict:
     return {"title": title, "logo": logo_data_url or "", "footer": footer, "rankings": []}
 
@@ -109,9 +109,9 @@ def extract_site(html: str) -> Optional[dict]:
     if "rankings" in d:
         return d
     if "teams" in d:      # first version: a single Asian ranking
-        r = {"id": "asian-rankings", "name": "Asian Rankings", "description": "", "kind": "team",
+        r = {"id": "asian-rankings", "name": "Points calculation", "description": "", "kind": "team",
              "date": d.get("date", ""), "iso": "", "categories": ["Men", "Women"], "teams": d["teams"]}
-        return {"title": d.get("title", "AVC Beach Volleyball Rankings"), "logo": d.get("logo", ""),
+        return {"title": d.get("title", "AVC Beach Points Calculator"), "logo": d.get("logo", ""),
                 "footer": d.get("footer", ""), "rankings": [r]}
     return None
 
@@ -158,7 +158,7 @@ def build_explainer_html(site: dict) -> str:
             "rankings": [{"id": r["id"], "name": r["name"], "date": r["date"], "explain": r.get("explain")}
                          for r in site.get("rankings", [])]}
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    return _EXPLAIN.replace("__TITLE__", html.escape(site.get("title", "Rankings")) + " - How the ranking works") \
+    return _EXPLAIN.replace("__TITLE__", html.escape(site.get("title", "Rankings")) + " - How the points are calculated") \
                    .replace("__DATA__", blob)
 
 
@@ -210,8 +210,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 </head>
 <body>
 <div class="hero"><div class="wrap">
-  <a class="back" id="back" href="index.html">&larr; Back to the rankings</a>
-  <header><img id="logo" alt="" hidden><div><h1>How the ranking works</h1><div class="sub" id="sub"></div></div></header>
+  <a class="back" id="back" href="index.html">&larr; Back to the calculation</a>
+  <header><img id="logo" alt="" hidden><div><h1>How the points are calculated</h1><div class="sub" id="sub"></div></div></header>
   <nav class="pills" id="pills" hidden></nav>
 </div></div>
 <main class="wrap" id="main"></main>
@@ -224,9 +224,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
   function sec(n,title,body){ return '<section><h2><b>'+n+'</b>'+title+'</h2>'+body+'</section>'; }
   function page(R){
     var E=R.explain||{days:365,nf:4,na:4,mode:'player',min:0}, pair=E.mode==='pair', h='';
-    h+=sec(1,'Overview','<p>This ranking lists the beach volleyball teams of the Asian Volleyball Confederation (AVC) federations, as of <b>'+esc(R.date)+'</b>. '
-      +'Points are scored with the same rules as the AVC Entry / Seeding points. Only players of AVC federations are included.</p>');
-    h+=sec(2,'Which results count','<p>Only events that <b>finished within the last '+E.days+' days</b> before the ranking date count. They fall on two sides:</p>'
+    h+=sec(1,'Overview','<p>This page calculates points for the beach volleyball teams of the Asian Volleyball Confederation (AVC) federations, as of <b>'+esc(R.date)+'</b>, '
+      +'using the same rules as the AVC Entry / Seeding points. Only players of AVC federations are included.</p>'
+      +'<p><b>It is a reference tool, not an official ranking.</b> Its purpose is to help teams and federations check their points when entering AVC events such as the AVC Beach Tour. The official entry and seeding points are always those published by AVC.</p>');
+    h+=sec(2,'Which results count','<p>Only events that <b>finished within the last '+E.days+' days</b> before the calculation date count. They fall on two sides:</p>'
       +'<div class="cols"><div class="box"><h3>FIVB side</h3><ul><li>FIVB Beach Pro Tour</li><li>World Championships</li><li>Olympic Games</li><li>National Tours</li><li>Multi-sport games hosted outside AVC</li></ul></div>'
       +'<div class="box"><h3>AVC side</h3><ul><li>AVC Continental Tour</li><li>Zonal events</li><li>AVC Championships</li><li>Under-age events</li><li>Multi-sport games hosted in an AVC country</li></ul></div></div>'
       +'<p class="muted">Events of other confederations, test events and snow volleyball are not counted.</p>');
@@ -238,7 +239,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
       +(caps?'<p>Limits:</p><ul>'+caps+'</ul>':''));
     h+=sec(4,'Player points','<p>A player\'s points = points of the counted <b>FIVB-side</b> results + points of the counted <b>AVC-side</b> results, as earned in the FIVB VIS system. '
       +'The <b>Players</b> tabs show exactly this: one row per player, with his or her own points over the whole record, whoever the partner was.</p>');
-    var exPair = '<p><b>By pair</b> - the team ranking counts <b>only the results the two players earned together</b>, like the FIVB team ranking. The same best-results rules and limits are applied to those results, and the team total is the points of both players added up. '
+    var exPair = '<p><b>By pair</b> - the team calculation counts <b>only the results the two players earned together</b>, like the FIVB team ranking. The same best-results rules and limits are applied to those results, and the team total is the points of both players added up. '
         +'A player who played with two partners appears in two teams, each with its own points.</p>'
         +'<p class="muted">Example (illustrative numbers): A and B earned 300 each at one event and 200 each at another. A also played an event with C and earned 400 each.</p>'
         +'<table><tr><th>Team</th><th class="n">Calculation</th><th class="n">Total</th></tr>'
@@ -247,16 +248,17 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
     var exPlayer = '<p><b>By players</b> - team total = <b>player 1 points + player 2 points</b>, where each player\'s points are his or her whole record, including results with other partners.</p>'
         +'<p class="muted">Example (illustrative numbers, same results as above): A has 300 + 200 + 400 = 900 points, B has 500 and C has 400. Team A / B = 900 + 500 = <b>1400</b>; team A / C = 900 + 400 = <b>1300</b>.</p>';
     var ex = E.both
-      ? '<p>The ranking page lets you <b>switch between two methods</b>; the ranking is built with the same rules either way:</p>'+exPair+exPlayer
+      ? '<p>The page lets you <b>switch between two methods</b>; both use the same rules:</p>'+exPair+exPlayer
         +'<p class="muted">On the Players tabs, A has 900 points, B has 500 and C has 400 (each player\'s whole record).</p>'
       : (pair ? exPair : exPlayer);
     if(E.both) ex+='<p><b>Try a pair:</b> pick any two players to see how many points that pair would have under the method you selected, even if they have never played together (under "By pair" that is 0 until they play together).</p>';
     h+=sec(5,'Team points',ex);
     h+=sec(6,'Ties and updates','<ul><li>Teams with the same total share the same rank.</li>'
       +(E.min>1?'<li>Teams with fewer than '+E.min+' points are not listed.</li>':'')
-      +'<li>The ranking is a snapshot as of the date shown; it is rebuilt from FIVB VIS data whenever a new version is published.</li>'
-      +'<li>Click a team (or a player) in the ranking to see the exact results behind the points.</li></ul>'
-      +'<p style="margin-top:16px"><a class="btn" href="index.html#'+esc(R.id)+'">&larr; Back to the ranking</a></p>');
+      +'<li>The calculation is a snapshot as of the date shown; it is rebuilt from FIVB VIS data whenever a new version is published.</li>'
+      +'<li>Click a team (or a player) in the list to see the exact results behind the points.</li>'
+      +'<li>Under a player, <b>Full record</b> lists every result on file and says why each one counts or not: older than the period, a limit reached (e.g. only 1 Multi-sport / Zonal or 1 AVC Championship), not among the best results, or an event that is not counted.</li></ul>'
+      +'<p style="margin-top:16px"><a class="btn" href="index.html#'+esc(R.id)+'">&larr; Back to the calculation</a></p>');
     return h;
   }
   function pick(id){
@@ -340,7 +342,12 @@ tr.detail td{background:var(--soft);padding:16px}
 .res th{background:var(--soft)}
 .res td:first-child{white-space:nowrap}
 .none{color:var(--mute);font-size:13px}
+.rec td.st{white-space:normal;min-width:150px}
+.rec tr.nc td{color:var(--mute)}
+.rec tr.ok td.st{color:#1c8a4a;font-weight:700}
+details summary{cursor:pointer;font-weight:600;margin-top:8px}
 .empty{padding:28px;text-align:center;color:var(--mute)}
+.disc{margin-top:10px;font-size:13px;opacity:.92;max-width:720px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:7px 12px}
 .howbtn{display:inline-block;margin-top:14px;background:#fff;color:var(--accent);font-weight:700;text-decoration:none;border-radius:999px;padding:9px 18px;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
 .howbtn:hover{filter:brightness(.95)}
 .howbtn[hidden]{display:none}
@@ -386,7 +393,8 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     <img id="logo" alt="" hidden>
     <div><h1 id="title"></h1><div class="sub" id="asof"></div></div>
   </header>
-  <a class="howbtn" id="how" href="how-it-works.html" hidden>How the ranking works &rarr;</a>
+  <div class="disc">Unofficial calculation, for reference when entering AVC events (e.g. AVC Beach Tour). Not an official AVC or FIVB ranking.</div>
+  <a class="howbtn" id="how" href="how-it-works.html" hidden>How points are calculated &rarr;</a>
 </div></div>
 <main class="wrap">
   <nav class="pills" id="pills" aria-label="Rankings" hidden></nav>
@@ -406,7 +414,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     </table>
     <div class="empty" id="empty" hidden>No teams match.</div>
   </div>
-  <footer id="foot"></footer>
+  <footer><div id="foot"></div><div>Unofficial calculation, for reference when entering AVC events (e.g. AVC Beach Tour). Not an official AVC or FIVB ranking.</div></footer>
 </main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -428,7 +436,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
   function methodBar(){
     var mb=$('mbar'); mb.innerHTML='';
     var show=!!R.teams_alt && !isPl(cat); mb.hidden=!show; if(!show) return;
-    mb.appendChild(el('div','lbl','Ranking method'));
+    mb.appendChild(el('div','lbl','Calculation method'));
     var sw=el('div','psw');
     [['pair','By pair'],['player','By players']].forEach(function(m){
       var b=el('button','',m[1]); b.setAttribute('aria-pressed', view===m[0]);
@@ -444,28 +452,70 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     for(var i=0;i<s.length;i++){
       var o=s[i]; if(out.length>=cfg.max) break;
       var k=grp[o.b]||o.b, lim=cfg.caps[o.b]; if(lim==null && cfg.caps[k]!=null) lim=cfg.caps[k];
-      if(lim!=null && (used[k]||0)>=lim) continue;
+      if(lim!=null && (used[k]||0)>=lim){ o.why='cap'; o.lim=lim; continue; }
       out.push(o); used[k]=(used[k]||0)+1;
     }
     return out;
   }
   function scoreRes(list){
-    var S=R.sim, T=S.tmpl, F=[], A=[];
-    list.forEach(function(x){ var e=S.ev[x[0]], o={ei:x[0],p:x[1],r:x[2],m:x[3],b:e[4]}; (e[3]==='F'?F:A).push(o); });
+    var S=R.sim, T=S.tmpl, F=[], A=[], all=[];
+    list.forEach(function(x){ var e=S.ev[x[0]], o={ei:x[0],p:x[1],r:x[2],m:x[3],b:e[4],side:e[3],why:'',src:x,sel:false}; all.push(o); (e[3]==='F'?F:A).push(o); });
     T.glob.forEach(function(g){
       var bs={}; g.buckets.forEach(function(b){ bs[b]=1; });
       var tg=F.filter(function(o){return bs[o.b];}).concat(A.filter(function(o){return bs[o.b];}));
       if(tg.length<=g.limit) return;
       tg.sort(function(a,b){return b.p-a.p;});
       var keep=tg.slice(0,g.limit);
+      tg.forEach(function(o){ if(keep.indexOf(o)<0){ o.why='glob'; o.lim=g.limit; } });
       F=F.filter(function(o){return !bs[o.b]||keep.indexOf(o)>=0;}); A=A.filter(function(o){return !bs[o.b]||keep.indexOf(o)>=0;});
     });
     var f=selBest(F,T.F), a=selBest(A,T.A), sum=function(l){return l.reduce(function(t,o){return t+o.p;},0);};
-    return {F:f,A:a,ft:sum(f),at:sum(a),t:sum(f)+sum(a)};
+    f.concat(a).forEach(function(o){ o.sel=true; });
+    all.forEach(function(o){ if(!o.sel && !o.why){ o.why='best'; o.lim=(o.side==='F'?T.F:T.A).max; } });
+    return {F:f,A:a,ft:sum(f),at:sum(a),t:sum(f)+sum(a),all:all};
   }
   function simScore(A,B,mode){
-    if(mode==='pair') return [scoreRes(A.r.filter(function(x){return x[3]===B.no;})), scoreRes(B.r.filter(function(x){return x[3]===A.no;}))];
-    return [scoreRes(A.r), scoreRes(B.r)];
+    var ok=function(x){return x[4]===0;};
+    if(mode==='pair') return [scoreRes(A.r.filter(function(x){return ok(x)&&x[3]===B.no;})), scoreRes(B.r.filter(function(x){return ok(x)&&x[3]===A.no;}))];
+    return [scoreRes(A.r.filter(ok)), scoreRes(B.r.filter(ok))];
+  }
+  var BN={championship:'AVC Championship',multisport:'Multi-sport',zonal:'Zonal'};
+  function fullRecord(p,mode,partner){
+    /* every result of the player, newest first, with the reason why it counts or not */
+    var S=R.sim, E=R.explain||{days:365}, elig=[], idx=[];
+    p.r.forEach(function(x,i){ if(x[4]===0 && (mode!=='pair'||x[3]===partner)){ elig.push(x); idx.push(i); } });
+    var sc=scoreRes(elig), byRes=new Map();
+    sc.all.forEach(function(o){ byRes.set(o.src,o); });
+    var rows=p.r.map(function(x){
+      var e=S.ev[x[0]], st, ok=false, o=byRes.get(x);
+      if(x[4]===1) st='Older than '+E.days+' days before the calculation date';
+      else if(x[4]===5) st='After the calculation date';
+      else if(x[4]===2) st='Not counted: '+(e[4]==='test_or_snow'?'test / snow volleyball event':'event of another confederation');
+      else if(x[4]===3) st='Not counted: event type not recognised';
+      else if(!o) st='Played with another partner (not used in the pair method)';
+      else if(o.sel){ ok=true; st='Counted - '+(o.side==='F'?'FIVB':'AVC')+' side'; }
+      else if(o.why==='glob') st='Limit reached: only '+o.lim+' Multi-sport / Zonal result counts in total (FIVB + AVC sides)';
+      else if(o.why==='cap') st='Limit reached: only '+o.lim+' '+(BN[o.b]||o.b)+' result'+(o.lim>1?'s':'')+' counts';
+      else st='Not among the best '+o.lim+' '+(o.side==='F'?'FIVB':'AVC')+'-side results (higher-scoring results already counted)';
+      return {iso:e[5],d:e[1],t:e[0],k:e[2],m:S.nm[x[3]]||'',r:x[2],p:x[1],st:st,ok:ok};
+    });
+    rows.sort(function(a,b){ return a.iso<b.iso?1:a.iso>b.iso?-1:0; });
+    return rows;
+  }
+  function recordBox(rows){
+    var d=document.createElement('details'), sm=document.createElement('summary'), n=rows.filter(function(r){return r.ok;}).length;
+    sm.textContent='Full record - all '+rows.length+' results ('+n+' counted)'; d.appendChild(sm);
+    if(!rows.length){ d.appendChild(el('div','none','No results on record.')); return d; }
+    var t=el('table','res rec'), h=el('tr');
+    ['Date','Tournament','Type','Partner','Rank','Pts','Status'].forEach(function(x,i){ var c=el('th','',x); if(i==2||i==3) c.className='hide-s'; if(i==4||i==5) c.className='num'; h.appendChild(c); });
+    t.appendChild(h);
+    rows.forEach(function(r){
+      var tr=el('tr',r.ok?'ok':'nc');
+      tr.appendChild(el('td','',r.d)); tr.appendChild(el('td','',r.t)); tr.appendChild(el('td','hide-s',r.k)); tr.appendChild(el('td','hide-s',r.m));
+      tr.appendChild(el('td','num',r.r==null?'':String(r.r))); tr.appendChild(el('td','num',String(r.p))); tr.appendChild(el('td','st',r.st));
+      t.appendChild(tr);
+    });
+    d.appendChild(t); return d;
   }
   function rowOf(o){ var e=R.sim.ev[o.ei]; return {d:e[1],t:e[0],k:e[2],m:R.sim.nm[o.m]||'',r:o.r,p:o.p}; }
   window.__check=function(){   /* self-test: the page's own scoring must match every listed team */
@@ -478,6 +528,11 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
         if(tot!==t.total) bad.push([m,g,t.p[0].n,t.p[1].n,t.total,tot]);
       }); });
     });
+    if(R.players) Object.keys(R.players).forEach(function(g){ R.players[g].forEach(function(q){
+      var sp=byNo[q.no]; if(!sp){ bad.push(['player',g,'missing',q.n]); return; }
+      var rows=fullRecord(sp,'player'), sum=rows.reduce(function(t,r){return t+(r.ok?r.p:0);},0);
+      if(sum!==q.fivb+q.avc) bad.push(['player',g,q.n,q.fivb+q.avc,sum]);
+    }); });
     return bad;
   };
   var PAIR='Try a pair', pg={g:null,a:'',b:''};
@@ -538,8 +593,8 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
       t.appendChild(el('span','','points as a pair  (FIVB '+(sa.ft+sb.ft)+' + AVC '+(sa.at+sb.at)+')')); res.appendChild(t);
       var teams=teamsOf(pg.g)||[];
       var ex=teams.filter(function(x){ var a=x.p[0].n,b=x.p[1].n; return (a===A.n&&b===B.n)||(a===B.n&&b===A.n); })[0];
-      if(ex) note.push('Official ranking: #'+ex.rank+' with '+ex.total+' pts.');
-      else note.push('This pair is not listed in the ranking.');
+      if(ex) note.push('In the list: #'+ex.rank+' with '+ex.total+' pts.');
+      else note.push('This pair is not in the list.');
       var above=teams.filter(function(x){return x.total>tot;}).length;
       if(tot>0) note.push('With '+tot+' pts it would sit at about #'+(above+1)+' of '+teams.length+' teams ('+(view==='pair'?'by pair':'by players')+').');
       if(S && view==='pair'){
@@ -552,7 +607,9 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
         var d=document.createElement('details'), sm=document.createElement('summary'); sm.textContent=p.n+' - counted results'; d.appendChild(sm);
         var fr=sc.old?sc.old.fr:sc.F.map(rowOf), ar=sc.old?sc.old.ar:sc.A.map(rowOf);
         d.appendChild(el('h4','','FIVB side - '+sc.ft+' pts')); d.appendChild(resultsTable(fr));
-        d.appendChild(el('h4','','AVC side - '+sc.at+' pts')); d.appendChild(resultsTable(ar)); res.appendChild(d);
+        d.appendChild(el('h4','','AVC side - '+sc.at+' pts')); d.appendChild(resultsTable(ar));
+        if(S) d.appendChild(recordBox(fullRecord(p,view,p===A?B.no:A.no)));
+        res.appendChild(d);
       });
     }
     show();
@@ -560,7 +617,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
   function isPl(c){ return c.indexOf(' players')>0; }
   function buildPlayers(c){
     var g=c.split(' ')[0], list;
-    if(R.players && R.players[g]) list=R.players[g].map(function(p){ return {n:p.n,nf:p.nf,fivb:p.fivb,avc:p.avc,fr:p.fr,ar:p.ar,best:p.fivb+p.avc}; });
+    if(R.players && R.players[g]) list=R.players[g].map(function(p){ return {no:p.no,n:p.n,nf:p.nf,fivb:p.fivb,avc:p.avc,fr:p.fr,ar:p.ar,best:p.fivb+p.avc}; });
     else { var map={};   // older files: best entry found in the pairs
       (R.teams[g]||[]).forEach(function(t){ t.p.forEach(function(p){ var k=p.n+'|'+p.nf, pts=p.fivb+p.avc;
         if(!map[k]||pts>map[k].best) map[k]={n:p.n,nf:p.nf,fivb:p.fivb,avc:p.avc,fr:p.fr,ar:p.ar,best:pts}; }); });
@@ -578,6 +635,8 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     var tr=el('tr','detail'), td=el('td'); td.colSpan=6; var box=el('div','pl');
     box.appendChild(el('h4','','FIVB side - '+e.fivb+' pts')); box.appendChild(resultsTable(e.fr));
     box.appendChild(el('h4','','AVC side - '+e.avc+' pts')); box.appendChild(resultsTable(e.ar));
+    var sp=R.sim && R.sim.pl.filter(function(x){return x.no===e.no;})[0];
+    if(sp) box.appendChild(recordBox(fullRecord(sp,'player')));
     td.appendChild(box); tr.appendChild(td); return tr;
   }
   function renderPlayers(){

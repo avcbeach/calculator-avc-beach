@@ -103,16 +103,27 @@ def build_sim(cands, careers, pairs, cutoff, template, avc_countries, fed_of=Non
     for no in nos:
         res = []
         for r in careers.get(no, []):
-            if r.points is None or not (start <= r.end_date <= cutoff):
-                continue
+            if r.points is None:
+                continue                      # did not play / no points: nothing to show
             cls = classify_tournament(r.tournament_type, r.organizer_code, r.country_code, avc_countries)
-            if cls.side not in ("FIVB", "AVC"):
-                continue
             if r.tournament_code not in ev_idx:
+                if cls.side == "FIVB" or cls.side == "AVC":
+                    side, label = cls.side[0], _bucket_label(cls.bucket, r.tournament_name)
+                elif cls.side == "EXCLUDED":
+                    side = "X"
+                    label = ("Test / snow volleyball" if cls.bucket == "test_or_snow" else "Other confederation")
+                else:
+                    side, label = "U", "Not classified"
                 ev_idx[r.tournament_code] = len(ev)
-                ev.append([r.tournament_name, r.end_date.strftime("%d-%b-%Y"),
-                           _bucket_label(cls.bucket, r.tournament_name), cls.side[0], cls.bucket])
-            res.append([ev_idx[r.tournament_code], r.points, r.rank, r.teammate_no or ""])
+                ev.append([r.tournament_name, r.end_date.strftime("%d-%b-%Y"), label, side, cls.bucket,
+                           r.end_date.isoformat()])
+            if r.end_date > cutoff:
+                f = 5                          # after the ranking date
+            elif r.end_date < start:
+                f = 1                          # older than the window
+            else:
+                f = {"X": 2, "U": 3}.get(ev[ev_idx[r.tournament_code]][3], 0)
+            res.append([ev_idx[r.tournament_code], r.points, r.rank, r.teammate_no or "", f])
             if r.teammate_no and r.teammate:
                 nm.setdefault(r.teammate_no, r.teammate)
         c = cands.get(no)
