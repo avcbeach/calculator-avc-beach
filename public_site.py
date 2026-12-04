@@ -393,7 +393,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     <img id="logo" alt="" hidden>
     <div><h1 id="title"></h1><div class="sub" id="asof"></div></div>
   </header>
-  <div class="disc">Unofficial calculation, for reference when entering AVC events (e.g. AVC Beach Tour). Not an official AVC or FIVB ranking.</div>
+  <div class="disc">For reference when entering AVC events (e.g. AVC Beach Tour)</div>
   <a class="howbtn" id="how" href="how-it-works.html" hidden>How points are calculated &rarr;</a>
 </div></div>
 <main class="wrap">
@@ -414,7 +414,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     </table>
     <div class="empty" id="empty" hidden>No teams match.</div>
   </div>
-  <footer><div id="foot"></div><div>Unofficial calculation, for reference when entering AVC events (e.g. AVC Beach Tour). Not an official AVC or FIVB ranking.</div></footer>
+  <footer><div id="foot"></div><div>For reference when entering AVC events (e.g. AVC Beach Tour)</div></footer>
 </main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
