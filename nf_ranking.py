@@ -133,9 +133,7 @@ def compute_nf(team_results: List[dict], cfg: dict) -> Dict[str, List[dict]]:
         rec = per_nf.setdefault((g, nf), {"events": {}})
         rec["events"][ev] = {"ev": ev, "name": first["name"], "date": first["date"], "side": first["side"],
                              "bucket": first["bucket"],
-                             "lines": [({"rank": t["rank"], "pts": t["pts"], "team": t["team"], "sel": False}
-                                        if i < len(teams) else None)
-                                       for i, t in enumerate(teams[:lines_n] + [None] * lines_n)][:lines_n]}
+                             "lines": [None] * lines_n}
         for i, t in enumerate(teams[:lines_n]):
             rec["events"][ev]["lines"][i] = {"rank": t["rank"], "pts": t["pts"], "team": t["team"], "sel": False}
 
