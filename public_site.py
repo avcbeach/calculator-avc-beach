@@ -79,6 +79,35 @@ def ranking_to_dict(rid: str, name: str, rows_by_gender: Dict[str, List[dict]], 
             "teams_alt": ({m: teams_of(r) for m, r in alt.items()} if alt else None), "sim": sim, "teams": teams}
 
 
+def nf_ranking_to_dict(rid: str, name: str, res: dict, cfg: dict, ref: date, start: date, rule: str = "") -> dict:
+    """A National Federation ranking (kind='nf'): one row per entry, counted results as chips with the team
+    that earned them, and the results that were not counted with the reason."""
+    from nf_ranking import type_of
+    def item(e, ln):
+        return {"p": ln["pts"], "e": e["name"], "d": e["date"].strftime("%d %b %Y"), "t": ln["team"],
+                "y": type_of(e), "r": ln["rank"], "why": ln.get("why", "")}
+    rows = {}
+    for g in ("Men", "Women"):
+        out = []
+        for r in res.get(g, []):
+            n_lines = len(r["events"][0]["lines"]) if r["events"] else 1
+            lines = []
+            for i in range(n_lines):
+                counted = sorted([item(e, e["lines"][i]) for e in r["events"] if e["lines"][i] and e["lines"][i]["sel"]],
+                                 key=lambda x: -x["p"])
+                other = sorted([item(e, e["lines"][i]) for e in r["events"] if e["lines"][i] and not e["lines"][i]["sel"]],
+                               key=lambda x: -x["p"])
+                lines.append({"label": r.get("entry") or f"NF {i+1}", "total": r["line_totals"][i] if i < len(r["line_totals"]) else 0,
+                              "counted": counted, "other": other})
+            out.append({"rank": r["rank"], "nf": excel_code(r["nf"]), "entry": r.get("entry") or "", "total": r["total"],
+                        "q": bool(r.get("q")), "lots": bool(r.get("lots")), "lines": lines})
+        rows[g] = out
+    return {"id": rid, "name": name, "description": "", "kind": "nf", "nfmode": "wch" if cfg.get("mode") == "wch" else "sum",
+            "date": ref.strftime("%d %B %Y"), "iso": ref.isoformat(), "categories": ["Men", "Women"],
+            "period": f"{start:%d %b %Y} - {ref:%d %b %Y}", "rule": rule or cfg.get("rule_text", ""),
+            "explain": None, "nfrows": rows}
+
+
 def new_site(title: str = "AVC Beach Points Calculator", logo_data_url: Optional[str] = None,
              footer: str = "Points follow the AVC Entry / Seeding points rules.") -> dict:
     return {"title": title, "logo": logo_data_url or "", "footer": footer, "rankings": []}
@@ -122,7 +151,9 @@ def _meta(site: dict) -> dict:
     from flag_data import NF_TO_ISO2, ZONES, ZONE_COLORS, FLAG_SVG
     nfs = set()
     for r in site.get("rankings", []):
-        for lst in r.get("teams", {}).values():
+        for lst in (r.get("nfrows") or {}).values():
+            nfs.update(x["nf"] for x in lst)
+        for lst in (r.get("teams") or {}).values():
             for t in lst:
                 nfs.add(t["nf"])
                 nfs.update(p["nf"] for p in t["p"])
@@ -156,7 +187,7 @@ def build_explainer_html(site: dict) -> str:
     """The separate 'How the ranking works' page (how-it-works.html), made from the same data."""
     data = {"title": site.get("title", ""), "logo": site.get("logo", ""),
             "rankings": [{"id": r["id"], "name": r["name"], "date": r["date"], "explain": r.get("explain")}
-                         for r in site.get("rankings", [])]}
+                         for r in site.get("rankings", []) if r.get("kind") != "nf"]}
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     return _EXPLAIN.replace("__TITLE__", html.escape(site.get("title", "Rankings")) + " - How the points are calculated") \
                    .replace("__DATA__", blob)
@@ -377,6 +408,15 @@ details summary{cursor:pointer;font-weight:600;margin-top:8px}
 .mbar .mdesc{color:var(--mute);font-size:13px}
 .mbar[hidden]{display:none}
 @media (max-width:720px){.pgrid,.pcards{grid-template-columns:1fr}}
+.chip{display:inline-block;vertical-align:top;margin:2px 5px 2px 0;padding:4px 9px;border-radius:9px;font-size:12.5px;background:var(--soft);border:1px solid var(--line);border-left-width:4px}
+.chip b{font-weight:800}.chip em{display:block;font-style:normal;color:var(--mute);font-size:11px}
+.chip.A{border-left-color:#1d57b8}.chip.F{border-left-color:#c9162b}.chip.Z{border-left-color:#e0a100}
+.nl{display:flex;gap:8px;align-items:flex-start;margin:2px 0}.nl>b{flex:none;width:40px;font-size:12px;color:var(--accent2);padding-top:7px}
+.nl .cw{flex:1}.nl .lt{flex:none;font-weight:700;padding-top:6px;white-space:nowrap}
+.qb{display:inline-block;background:#1c8a4a;color:#fff;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700}
+.nfe{font-size:12px;color:var(--mute);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px;font-size:12px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
 @media (max-width:720px){
   .hide-s{display:none}
@@ -758,7 +798,71 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     $('empty').hidden=list.length>0;
     $('count').textContent=list.length+' of '+all.length+' teams';
   }
+  /* ---- National Federation rankings (kind 'nf') ---- */
+  var TYC={AVC:'A',FIVB:'F',Zonal:'Z'};
+  function chip(x){ var c=el('span','chip '+(TYC[x.y]||'A')); c.appendChild(el('b','',String(x.p))); c.appendChild(document.createTextNode(' '+x.e)); c.appendChild(el('em','',x.t)); return c; }
+  function nfBar(){
+    var mb=$('mbar'); mb.hidden=false; mb.innerHTML='';
+    mb.appendChild(el('div','lbl','How this ranking is calculated'));
+    mb.appendChild(el('div','mdesc',R.rule||''));
+    var lg=el('div','legend'); [['#1d57b8','AVC tournament'],['#c9162b','FIVB tournament'],['#e0a100','Multi-sport / Zonal']].forEach(function(x){
+      var s=el('span'); var i=el('i'); i.style.background=x[0]; s.appendChild(i); s.appendChild(document.createTextNode(x[1])); lg.appendChild(s); });
+    lg.appendChild(el('span','','Period '+R.period+' · tap a row to see results that were not counted'));
+    mb.appendChild(lg);
+  }
+  function nfDetail(r){
+    var tr=el('tr','detail'), td=el('td'); td.colSpan=5; var box=el('div','pl'), any=false;
+    r.lines.forEach(function(ln){
+      if(!ln.other.length) return; any=true;
+      box.appendChild(el('h4','',(r.lines.length>1?ln.label+' - ':'')+'results not counted'));
+      var t=el('table','res'), h=el('tr'); ['Event','Date','Team','Pts','Why not counted'].forEach(function(x){ h.appendChild(el('th',x==='Pts'?'num':'',x)); }); t.appendChild(h);
+      ln.other.forEach(function(x){ var q=el('tr'); q.appendChild(el('td','',x.e)); q.appendChild(el('td','',x.d)); q.appendChild(el('td','',x.t));
+        q.appendChild(el('td','num',String(x.p))); q.appendChild(el('td','',x.why)); t.appendChild(q); });
+      box.appendChild(t);
+    });
+    if(!any) box.appendChild(el('div','none','Every result of this entry is counted.'));
+    if(r.lots) box.appendChild(el('div','none','Tied on every tie-break: decided by a drawing of lots.'));
+    td.appendChild(box); tr.appendChild(td); return tr;
+  }
+  function renderNF(){
+    var wch=R.nfmode==='wch';
+    setHead([['#'],['NF'],['Counted results'+(wch?' (best 6)':' (best 4 events per line)')],['Points','num'],['']]);
+    var q=$('q').value.trim().toLowerCase(), body=$('body'); body.innerHTML='';
+    var all=R.nfrows[cat]||[];
+    var list=all.filter(function(r){ if(!q) return true;
+      var t=r.nf+' '+r.entry; r.lines.forEach(function(l){ l.counted.concat(l.other).forEach(function(x){ t+=' '+x.t+' '+x.e; }); });
+      return t.toLowerCase().indexOf(q)>=0; });
+    list.forEach(function(r,i){
+      var key=cat+i+r.nf+r.entry, z=zoneColor(r.nf);
+      var tr=el('tr','team'); tr.tabIndex=0; tr.setAttribute('aria-expanded', open===key); if(z) tr.style.setProperty('--z',z);
+      var rk=el('td','rk'); rk.appendChild(r.rank<=3 ? el('span','medal m'+r.rank,String(r.rank)) : el('span','rkn',String(r.rank))); tr.appendChild(rk);
+      var c=el('td'); c.appendChild(nfBadge(r.nf)); if(r.entry) c.appendChild(el('div','nfe',r.entry)); tr.appendChild(c);
+      var cw=el('td');
+      r.lines.forEach(function(ln){ var row=el('div','nl'); if(r.lines.length>1) row.appendChild(el('b','',ln.label));
+        var w=el('div','cw'); ln.counted.forEach(function(x){ w.appendChild(chip(x)); }); row.appendChild(w);
+        if(r.lines.length>1) row.appendChild(el('div','lt',String(ln.total))); cw.appendChild(row); });
+      tr.appendChild(cw);
+      var tot=el('td','num'); tot.appendChild(el('div','tot',String(r.total))); tr.appendChild(tot);
+      var st=el('td'); if(r.q) st.appendChild(el('span','qb','Qualified')); tr.appendChild(st);
+      var toggle=function(){ open=(open===key)?null:key; renderNF(); };
+      tr.addEventListener('click', toggle);
+      tr.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggle(); } });
+      body.appendChild(tr); if(open===key) body.appendChild(nfDetail(r));
+    });
+    $('empty').hidden=list.length>0; $('empty').textContent='No entries match.';
+    $('count').textContent=list.length+' of '+all.length+' entries';
+  }
+  function setCatNF(c){
+    cat=c; open=null;
+    var tabs=$('tabs'); tabs.innerHTML='';
+    R.categories.forEach(function(x){ var b=el('button','',x); b.setAttribute('role','tab'); b.setAttribute('aria-selected', x===c); b.onclick=function(){ setCatNF(x); }; tabs.appendChild(b); });
+    ['nf','zones'].forEach(function(i){ $(i).style.display='none'; });
+    ['q','count','tbl','empty'].forEach(function(i){ $(i).style.display=''; });
+    $('q').placeholder='Search a country or team'; $('pairbox').hidden=true;
+    nfBar(); renderNF();
+  }
   function setCat(c){
+    $('q').placeholder='Search a player or country';
     cat=c; open=null; zoneSel=null;
     var tabs=$('tabs'); tabs.innerHTML='';
     R.categories.concat(R.categories.map(function(g){return g+' players';})).concat([PAIR]).forEach(function(x){
@@ -778,7 +882,9 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     var pills=$('pills'); pills.innerHTML=''; pills.hidden=D.rankings.length<2;
     D.rankings.forEach(function(r){ var a=el('a','',r.name); a.href='#'+r.id; a.setAttribute('aria-current', r.id===R.id); pills.appendChild(a); });
     var hb=$('how'); hb.hidden=!R.explain; hb.href='how-it-works.html#'+R.id;
-    view='player'; PLAYERS=null; $('q').value=''; setCat(R.categories[0]);
+    view='player'; PLAYERS=null; $('q').value='';
+    if(R.kind==='nf'){ setCatNF(R.categories[0]); return; }
+    setCat(R.categories[0]);
   }
   window.addEventListener('hashchange', function(){ pick(location.hash.slice(1)); });
   $('q').addEventListener('input', render); $('nf').addEventListener('change', render);

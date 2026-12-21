@@ -114,6 +114,18 @@ def select_wch(items: List[dict], cfg: dict) -> List[dict]:
     return cur
 
 
+def _why(it: dict, keep: List[dict], cfg: dict) -> str:
+    n = cfg["max_events"]
+    if it["bucket"] in ("multisport", "zonal") and cfg.get("mode") == "wch":
+        return "Only 1 Multi-sport/Zonal result counts, and only if higher than the lowest of the six"
+    cap = cfg.get("caps", {}).get(it["bucket"])
+    if cap is not None and sum(1 for k in keep if k["bucket"] == it["bucket"]) >= cap:
+        return "Only %d Asian Sr Championships counts" % cap if it["bucket"] == "championship" else "Limit for this event type reached"
+    if it["side"] == "FIVB" and cfg.get("max_fivb") is not None and sum(1 for k in keep if k["side"] == "FIVB") >= cfg["max_fivb"]:
+        return "FIVB limit (%d) reached" % cfg["max_fivb"]
+    return "Not among the best %d results" % n
+
+
 def compute_nf(team_results: List[dict], cfg: dict) -> Dict[str, List[dict]]:
     """
     team_results: one dict per team per event:
@@ -154,6 +166,9 @@ def compute_nf(team_results: List[dict], cfg: dict) -> Dict[str, List[dict]]:
             keep = select_wch(items, cfg) if wch else select_best(items, cfg)
             for it in keep:
                 it["e"]["lines"][i]["sel"] = True
+            for it in items:
+                if not it["e"]["lines"][i]["sel"]:
+                    it["e"]["lines"][i]["why"] = _why(it, keep, cfg)
             totals.append(sum(it["pts"] for it in keep))
             alls.append(sum(it["pts"] for it in items))
         if g not in out:
@@ -238,4 +253,28 @@ def team_results_from_careers(cands: dict, careers: dict, fed_of: dict, avc_feds
             names.append(nm)
         out.append({"ev": t["ev"], "name": t["name"], "date": t["date"], "side": t["side"], "bucket": t["bucket"],
                     "nf": nf, "g": g, "rank": t["rank"], "pts": pts, "team": " / ".join(names)})
+    return out
+
+
+TYPE_LABEL = {"AVC": "AVC", "FIVB": "FIVB"}
+
+
+def type_of(e: dict) -> str:
+    """Column group of an event: AVC / FIVB / Zonal (Multi-sport or Zonal)."""
+    return "Zonal" if e["bucket"] in ("multisport", "zonal") else e["side"]
+
+
+def flat_results(res: dict, cfg: dict) -> List[dict]:
+    """Every finish of every entry, one dict each (for the Details sheet and the public page)."""
+    out = []
+    for g in ("Men", "Women"):
+        for r in res.get(g, []):
+            for e in r["events"]:
+                for i, ln in enumerate(e["lines"]):
+                    if not ln:
+                        continue
+                    label = r.get("entry") or f"NF {i+1}"
+                    out.append({"g": g, "nf": r["nf"], "entry": label, "ev": e["name"], "date": e["date"],
+                                "type": type_of(e), "rank": ln["rank"], "team": ln["team"], "pts": ln["pts"],
+                                "sel": ln["sel"], "why": "" if ln["sel"] else ln.get("why", "")})
     return out
