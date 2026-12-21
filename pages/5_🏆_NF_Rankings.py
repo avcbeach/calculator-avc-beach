@@ -219,3 +219,50 @@ if out:
         with open(path, "rb") as fh:
             st.download_button("⬇️ Download Excel", fh.read(), file_name=f"NF_Ranking_{out['ref']:%Y%m%d}.xlsx",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    with st.container(border=True):
+        st.subheader("3. Public page")
+        st.caption("Adds this ranking as a tab of the public page (next to the other rankings, which are kept). "
+                   "Upload the current index.html so nothing is lost, then download the updated file and put it "
+                   "where the public page lives. If GitHub publishing is set up in the app secrets, you can publish directly.")
+        import re as _re
+        from public_site import nf_ranking_to_dict, add_ranking, extract_site, new_site, build_site_html, build_explainer_html
+        c1, c2 = st.columns(2)
+        pub_title = c1.text_input("Site title", value="AVC Beach Points Calculator", key="nf_pub_title")
+        pub_name = c2.text_input("Tab name", value=out["name"], key="nf_pub_name")
+        pub_id = _re.sub(r"[^a-z0-9-]+", "-", st.text_input("Tab ID (used in the link)", value="nf-" + ("world" if out["cfg"].get("mode") == "wch" else "underage"),
+                                                            key="nf_pub_id").strip().lower()).strip("-") or "nf"
+        old_file = st.file_uploader("Current index.html (keeps your other rankings)", type=["html"], key="nf_pub_old")
+
+        def _make_site(old_html):
+            site = extract_site(old_html) if old_html else None
+            site = site or new_site(pub_title)
+            site["title"] = pub_title
+            add_ranking(site, nf_ranking_to_dict(pub_id, pub_name.strip() or pub_id, res, cfg, out["ref"], out["start"]))
+            return site
+
+        if st.button("Make updated index.html", key="nf_pub_make"):
+            old_html = old_file.getvalue().decode("utf-8", "ignore") if old_file else None
+            site = _make_site(old_html)
+            st.session_state["nf_pub_files"] = (build_site_html(site), build_explainer_html(site))
+        files = st.session_state.get("nf_pub_files")
+        if files:
+            d1, d2 = st.columns(2)
+            d1.download_button("⬇️ index.html", files[0].encode("utf-8"), file_name="index.html", mime="text/html", key="nf_dl_idx")
+            d2.download_button("⬇️ how-it-works.html", files[1].encode("utf-8"), file_name="how-it-works.html", mime="text/html", key="nf_dl_how")
+        try:
+            g = st.secrets["github"]; gh_cfg = (g["token"], g["repo"], g.get("branch", "main"))
+        except Exception:
+            gh_cfg = None
+        if gh_cfg and st.button("Publish to GitHub now", key="nf_pub_gh"):
+            try:
+                import github_publish as gh
+                token, repo, branch = gh_cfg
+                old, _ = gh.read_file(repo, "index.html", branch, token)
+                site = _make_site(old)
+                msg = f"NF ranking as of {out['ref']:%d %b %Y}"
+                gh.write_file(repo, "index.html", branch, token, build_site_html(site), msg)
+                gh.write_file(repo, "how-it-works.html", branch, token, build_explainer_html(site), msg)
+                st.success("Published.")
+            except Exception as e:
+                st.error(f"GitHub publish failed: {e}")
