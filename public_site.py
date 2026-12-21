@@ -778,7 +778,7 @@ footer{margin-top:18px;color:var(--mute);font-size:13px;text-align:center}
     var pills=$('pills'); pills.innerHTML=''; pills.hidden=D.rankings.length<2;
     D.rankings.forEach(function(r){ var a=el('a','',r.name); a.href='#'+r.id; a.setAttribute('aria-current', r.id===R.id); pills.appendChild(a); });
     var hb=$('how'); hb.hidden=!R.explain; hb.href='how-it-works.html#'+R.id;
-    view=R.mode||'player'; PLAYERS=null; $('q').value=''; setCat(R.categories[0]);
+    view='player'; PLAYERS=null; $('q').value=''; setCat(R.categories[0]);
   }
   window.addEventListener('hashchange', function(){ pick(location.hash.slice(1)); });
   $('q').addEventListener('input', render); $('nf').addEventListener('change', render);
