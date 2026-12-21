@@ -54,6 +54,73 @@ with st.container(border=True):
     go = st.button("Calculate NF ranking", type="primary", key="nf_go")
 
 
+def _mode_key(o):
+    return "world" if o["cfg"].get("mode") == "wch" else "underage"
+
+
+def _default_id(o):
+    return "nf-" + _mode_key(o)
+
+
+def _gh_config():
+    try:
+        g = st.secrets["github"]
+        return g["token"], g["repo"], g.get("branch", "main")
+    except Exception:
+        return None
+
+
+def _pg_config():
+    """(url, key) from Streamlit secrets [playground] (AVC's own server), or None."""
+    try:
+        g = st.secrets["playground"]
+        return str(g["url"]).strip(), str(g["key"]).strip()
+    except Exception:
+        return None
+
+
+def _can_publish():
+    return bool(_pg_config() or _gh_config())
+
+
+def _site_for(o, old_html):
+    """The public site with this NF ranking added (or replacing the tab with the same ID)."""
+    from public_site import nf_ranking_to_dict, add_ranking, extract_site, new_site
+    ss, mk = st.session_state, _mode_key(o)
+    title = ss.get("nf_pub_title", "AVC Beach Points Calculator")
+    site = (extract_site(old_html) if old_html else None) or new_site(title)
+    site["title"] = title
+    import re as _re
+    rid = _re.sub(r"[^a-z0-9-]+", "-", ss.get(f"nf_pub_id_{mk}", _default_id(o)).strip().lower()).strip("-") or "nf"
+    name = ss.get(f"nf_pub_name_{mk}", o["name"]).strip() or o["name"]
+    add_ranking(site, nf_ranking_to_dict(rid, name, o["res"], o["cfg"], o["ref"], o["start"]))
+    return site
+
+
+def _publish(o):
+    """Read the live index.html (keeps its other rankings), add this ranking, write index.html + how-it-works.html."""
+    from public_site import build_site_html, build_explainer_html
+    pg, cfg = _pg_config(), _gh_config()
+    if not pg and not cfg:
+        return None
+    if pg:
+        import site_publish as sp
+        old = sp.read_file(pg[0], pg[1], "index.html")
+    else:
+        import github_publish as gh
+        token, repo, branch = cfg
+        old, _ = gh.read_file(repo, "index.html", branch, token)
+    site = _site_for(o, old)
+    if pg:
+        a = sp.write_file(pg[0], pg[1], "index.html", build_site_html(site))
+        b = sp.write_file(pg[0], pg[1], "how-it-works.html", build_explainer_html(site))
+    else:
+        msg = f"NF ranking as of {o['ref']:%d %b %Y}"
+        a = gh.write_file(repo, "index.html", branch, token, build_site_html(site), msg)
+        b = gh.write_file(repo, "how-it-works.html", branch, token, build_explainer_html(site), msg)
+    return "published" if (a or b) else "unchanged"
+
+
 def _read_names(txt, upl):
     """Lines of text -> list of names / numbers. Spreadsheet and PDF rows are flattened cell by cell."""
     lines = [l.strip() for l in (txt or "").splitlines() if l.strip()]
@@ -175,6 +242,11 @@ if go:
         st.session_state["nf_result"] = {"res": res, "cfg": cfg, "ref": ref, "start": start, "name": name, "events": len(events),
                                        "ex_ok": ex_ok, "ex_bad": ex_bad}
         bar.empty(); bar2.empty()
+        if st.session_state.get("nf_autopub") and _can_publish():
+            try:
+                st.session_state["nf_pub_msg"] = _publish(st.session_state["nf_result"])
+            except Exception as pe:
+                st.session_state["nf_pub_msg"] = f"failed: {pe}"
     except Exception as e:
         st.error(str(e))
 
@@ -221,48 +293,41 @@ if out:
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     with st.container(border=True):
-        st.subheader("3. Public page")
-        st.caption("Adds this ranking as a tab of the public page (next to the other rankings, which are kept). "
-                   "Upload the current index.html so nothing is lost, then download the updated file and put it "
-                   "where the public page lives. If GitHub publishing is set up in the app secrets, you can publish directly.")
-        import re as _re
-        from public_site import nf_ranking_to_dict, add_ranking, extract_site, new_site, build_site_html, build_explainer_html
-        c1, c2 = st.columns(2)
-        pub_title = c1.text_input("Site title", value="AVC Beach Points Calculator", key="nf_pub_title")
-        pub_name = c2.text_input("Tab name", value=out["name"], key="nf_pub_name")
-        pub_id = _re.sub(r"[^a-z0-9-]+", "-", st.text_input("Tab ID (used in the link)", value="nf-" + ("world" if out["cfg"].get("mode") == "wch" else "underage"),
-                                                            key="nf_pub_id").strip().lower()).strip("-") or "nf"
-        old_file = st.file_uploader("Current index.html (keeps your other rankings)", type=["html"], key="nf_pub_old")
-
-        def _make_site(old_html):
-            site = extract_site(old_html) if old_html else None
-            site = site or new_site(pub_title)
-            site["title"] = pub_title
-            add_ranking(site, nf_ranking_to_dict(pub_id, pub_name.strip() or pub_id, res, cfg, out["ref"], out["start"]))
-            return site
-
-        if st.button("Make updated index.html", key="nf_pub_make"):
-            old_html = old_file.getvalue().decode("utf-8", "ignore") if old_file else None
-            site = _make_site(old_html)
-            st.session_state["nf_pub_files"] = (build_site_html(site), build_explainer_html(site))
-        files = st.session_state.get("nf_pub_files")
-        if files:
-            d1, d2 = st.columns(2)
-            d1.download_button("⬇️ index.html", files[0].encode("utf-8"), file_name="index.html", mime="text/html", key="nf_dl_idx")
-            d2.download_button("⬇️ how-it-works.html", files[1].encode("utf-8"), file_name="how-it-works.html", mime="text/html", key="nf_dl_how")
-        try:
-            g = st.secrets["github"]; gh_cfg = (g["token"], g["repo"], g.get("branch", "main"))
-        except Exception:
-            gh_cfg = None
-        if gh_cfg and st.button("Publish to GitHub now", key="nf_pub_gh"):
-            try:
-                import github_publish as gh
-                token, repo, branch = gh_cfg
-                old, _ = gh.read_file(repo, "index.html", branch, token)
-                site = _make_site(old)
-                msg = f"NF ranking as of {out['ref']:%d %b %Y}"
-                gh.write_file(repo, "index.html", branch, token, build_site_html(site), msg)
-                gh.write_file(repo, "how-it-works.html", branch, token, build_explainer_html(site), msg)
-                st.success("Published.")
-            except Exception as e:
-                st.error(f"GitHub publish failed: {e}")
+        st.subheader("3. Public web page")
+        mk = _mode_key(out)
+        st.caption("Adds this ranking as a tab of the public page (the other rankings on it are kept; the same ID replaces "
+                   "the old tab). Publishing goes to the same place as the Asian Rankings page.")
+        c1, c2, c3 = st.columns(3)
+        c1.text_input("Site title", value="AVC Beach Points Calculator", key="nf_pub_title")
+        c2.text_input("Tab name", value=out["name"], key=f"nf_pub_name_{mk}")
+        c3.text_input("ID (used in the link)", value=_default_id(out), key=f"nf_pub_id_{mk}",
+                      help="Letters, digits and dashes. An existing ID replaces that tab.")
+        st.markdown("**Publish directly**" + (" (asianvolleyball.com)" if _pg_config() else " (GitHub Pages)" if _gh_config() else ""))
+        if _can_publish():
+            st.checkbox("Publish automatically after every *Calculate NF ranking*", key="nf_autopub",
+                        help="Each calculation then updates the live page (keeping the other rankings on it).")
+            if st.button("Publish now", type="primary", key="nf_pub_now"):
+                try:
+                    st.session_state["nf_pub_msg"] = _publish(out)
+                except Exception as pe:
+                    st.session_state["nf_pub_msg"] = f"failed: {pe}"
+            m = st.session_state.get("nf_pub_msg")
+            if m == "published":
+                st.success("Live page updated." + (" Open it: " + _pg_config()[0].rsplit("/", 1)[0] + "/" if _pg_config() else ""))
+            elif m == "unchanged":
+                st.info("Nothing changed - the live page already shows this ranking.")
+            elif m:
+                st.error(f"Publish {m}")
+        else:
+            st.caption("Publishing is not set up: add the [playground] key (or a GitHub token) to the app's secrets - "
+                       "the same as for the Asian Rankings page.")
+        with st.expander("Or make the files by hand"):
+            old_file = st.file_uploader("Current index.html (keeps your other rankings)", type=["html"], key="nf_pub_old")
+            if st.button("Make updated index.html", key="nf_pub_make"):
+                site = _site_for(out, old_file.getvalue().decode("utf-8", "ignore") if old_file else None)
+                st.session_state["nf_pub_files"] = (build_site_html(site), build_explainer_html(site))
+            files = st.session_state.get("nf_pub_files")
+            if files:
+                d1, d2 = st.columns(2)
+                d1.download_button("⬇️ index.html", files[0].encode("utf-8"), file_name="index.html", mime="text/html", key="nf_dl_idx")
+                d2.download_button("⬇️ how-it-works.html", files[1].encode("utf-8"), file_name="how-it-works.html", mime="text/html", key="nf_dl_how")
